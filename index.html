@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Slipstream</title>
+<meta name="claude:search" content="Slipstream is a fast pseudo-3D arcade driving game in the style of classic OutRun-type racers. You steer a car down an endless curving desert highway at dusk, tucking in tight behind trucks to build a draft meter and release it as a slingshot speed boost, while weaving close past traffic for near-miss bonus points. One crash ends the run; traffic, curves and top speed escalate with distance. Controls are arrow keys/WASD or on-screen steer and brake buttons, with a saved local high score.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@600;700&family=Barlow:ital,wght@0,500;0,600;0,700;1,600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* dusk desert highway: dusty blue-to-amber sky, tan scrubland, red-orange HUD accent */
+    --sky-top:#243a56;
+    --sky-horizon:#f2a65a;
+    --sky-glow:#f8d49a;
+    --ground-a:#c99a5b;
+    --ground-b:#b98849;
+    --mesa:#8a5a3b;
+    --mesa-dark:#5f3c26;
+    --road:#433c38;
+    --road-alt:#3a332f;
+    --rumble-a:#d8d3c8;
+    --rumble-b:#7a2222;
+    --lane:#f0d26a;
+    --ink:#fbead2;
+    --ink-dim:#cdbfa8;
+    --accent:#ff5b3d;
+    --accent-dark:#c73f27;
+    --boost:#3dd6c6;
+    --danger:#ff3b30;
+    --font-display:'Rajdhani', ui-sans-serif, system-ui, sans-serif;
+    --font-body:'Barlow', system-ui, sans-serif;
+    color-scheme: dark;
+    /* layout: full-bleed stage, centered 16:9 board, HUD + overlays stacked above canvas */
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{
+    background: radial-gradient(130% 100% at 50% 0%, #1c2740 0%, #0d1120 60%, #090b16 100%);
+    color:var(--ink);
+    font-family:var(--font-body);
+    display:flex; align-items:center; justify-content:center;
+    min-height:100%; overflow:hidden;
+    -webkit-tap-highlight-color: transparent;
+    touch-action:none;
+  }
+  #stage{
+    position:relative;
+    width:min(96vw, 960px);
+    aspect-ratio:960/540;
+    filter: drop-shadow(0 18px 44px rgba(0,0,0,.5));
+  }
+  #board{ position:absolute; inset:0; width:100%; height:100%; display:block; border-radius:12px; background:var(--sky-top); }
+  .frame{ position:absolute; inset:0; border-radius:12px; pointer-events:none; box-shadow: inset 0 0 0 2px rgba(251,234,210,.12), inset 0 24px 46px rgba(0,0,0,.35); }
+
+  #hud{ position:absolute; top:10px; left:12px; right:12px; display:flex; justify-content:space-between; align-items:flex-start; pointer-events:none; font-family:var(--font-display); }
+  .hud-block{ background:rgba(12,14,24,.5); backdrop-filter:blur(3px); border:1px solid rgba(251,234,210,.16); border-radius:9px; padding:5px 13px; line-height:1.1; }
+  .hud-label{ font-family:var(--font-body); font-size:10px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--ink-dim); }
+  .hud-value{ font-size:25px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .hud-value small{ font-size:13px; font-weight:600; color:var(--ink-dim); margin-left:3px;}
+  #speedVal{ color:var(--accent); }
+
+  #boostWrap{ position:absolute; left:50%; transform:translateX(-50%); top:64px; width:40%; min-width:200px; pointer-events:none; }
+  #boostLabel{ font-family:var(--font-display); font-weight:700; font-size:11px; letter-spacing:.1em; text-align:center; color:var(--ink-dim); margin-bottom:3px; text-transform:uppercase; }
+  #boostTrack{ height:9px; border-radius:6px; background:rgba(251,234,210,.14); border:1px solid rgba(251,234,210,.2); overflow:hidden; }
+  #boostFill{ height:100%; width:0%; background:linear-gradient(90deg, var(--boost), #8ff5e8); box-shadow:0 0 10px var(--boost); transition:width .08s linear; }
+  #boostTrack.ready #boostFill{ background:linear-gradient(90deg,#ffe28a,var(--accent)); box-shadow:0 0 14px var(--accent); }
+
+  #flashText{ position:absolute; left:50%; top:38%; transform:translate(-50%,-50%) scale(.85); font-family:var(--font-display); font-weight:700; font-size:clamp(20px,4vw,30px); color:var(--boost); text-shadow:0 2px 10px rgba(0,0,0,.5); opacity:0; pointer-events:none; }
+
+  .overlay{ position:absolute; inset:0; border-radius:12px; display:flex; align-items:center; justify-content:center; flex-direction:column; text-align:center; background:rgba(10,12,22,.94); padding:24px; gap:12px; }
+  .overlay.hidden{ display:none; }
+  .title{ font-family:var(--font-display); font-weight:700; font-size:clamp(42px,9vw,66px); color:var(--accent); text-shadow:0 3px 0 var(--accent-dark), 0 12px 26px rgba(0,0,0,.5); letter-spacing:.02em; margin:0; }
+  .subtitle{ font-family:var(--font-body); font-weight:600; font-style:italic; color:var(--boost); font-size:clamp(13px,2.4vw,16px); margin:-8px 0 2px; }
+  .controls-row{ display:flex; gap:22px; align-items:center; justify-content:center; font-size:13px; font-weight:600; color:var(--ink-dim); }
+  .key{ display:inline-flex; align-items:center; justify-content:center; min-width:26px; height:24px; padding:0 7px; border-radius:6px; background:rgba(251,234,210,.1); border:1px solid rgba(251,234,210,.22); color:var(--ink); font-family:var(--font-display); font-weight:700; font-size:13px; margin-right:7px; }
+  .tips-row{ display:flex; gap:10px; flex-wrap:wrap; justify-content:center; max-width:420px; }
+  .tip{ display:flex; align-items:center; gap:7px; background:rgba(251,234,210,.06); border:1px solid rgba(251,234,210,.14); border-radius:10px; padding:7px 13px; font-size:12.5px; font-weight:600; color:var(--ink-dim); }
+  .tip svg{ flex:none; }
+  .tip b{ color:var(--ink); font-weight:700; }
+  .btn{ font-family:var(--font-display); font-weight:700; font-size:20px; color:#2a1206; background:linear-gradient(180deg,#ff8f6b,var(--accent)); border:none; border-bottom:4px solid var(--accent-dark); padding:11px 36px; border-radius:10px; cursor:pointer; box-shadow:0 6px 0 rgba(0,0,0,.2); transition:transform .08s ease; }
+  .btn:active{ transform:translateY(3px); box-shadow:0 2px 0 rgba(0,0,0,.2); }
+  #goScore{ font-family:var(--font-display); font-size:48px; font-weight:700; margin:0; }
+  #goBest{ color:var(--boost); font-weight:700; font-size:14px; margin-top:-6px; }
+  #goCause{ color:var(--danger); font-weight:700; font-size:14px; letter-spacing:.03em; text-transform:uppercase; }
+
+  #touchControls{ position:absolute; inset:0; pointer-events:none; }
+  .tbtn{ position:absolute; bottom:16px; width:86px; height:86px; border-radius:50%; border:1px solid rgba(251,234,210,.25); background:rgba(12,14,24,.4); display:flex; align-items:center; justify-content:center; font-size:30px; color:var(--ink); pointer-events:auto; -webkit-user-select:none; user-select:none; opacity:.85; }
+  .tbtn:active{ background:rgba(255,91,61,.5); }
+  #steerLeft{ left:16px; }
+  #steerRight{ left:112px; }
+  #brakeBtn{ right:16px; font-size:15px; font-family:var(--font-display); font-weight:700; letter-spacing:.05em; background:rgba(255,59,48,.22); }
+
+  #credit{ position:fixed; bottom:6px; left:0; right:0; text-align:center; color:rgba(251,234,210,.26); font-size:11px; font-family:var(--font-body); font-weight:700; pointer-events:none; }
+  @media (max-width:560px){ .hud-value{font-size:19px;} }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <canvas id="board"></canvas>
+  <div class="frame"></div>
+
+  <div id="hud">
+    <div class="hud-block">
+      <div class="hud-label">Distance</div>
+      <div class="hud-value"><span id="distVal">0</span><small>m</small></div>
+      <div class="hud-label" style="margin-top:2px">Best <span id="bestVal" style="color:var(--ink)">0</span>m</div>
+    </div>
+    <div class="hud-block" style="text-align:right">
+      <div class="hud-label">Speed</div>
+      <div class="hud-value" id="speedVal">0<small>km/h</small></div>
+    </div>
+  </div>
+
+  <div id="flashText">DRAFT BOOST!</div>
+
+  <div id="boostWrap">
+    <div id="boostLabel">Slipstream</div>
+    <div id="boostTrack"><div id="boostFill"></div></div>
+  </div>
+
+  <div id="touchControls">
+    <div class="tbtn" id="steerLeft">&#9664;</div>
+    <div class="tbtn" id="steerRight">&#9654;</div>
+    <div class="tbtn" id="brakeBtn">BRAKE</div>
+  </div>
+
+  <div id="startOverlay" class="overlay">
+    <h1 class="title">Slipstream</h1>
+    <p class="subtitle">don't dodge traffic &mdash; hunt it</p>
+
+    <div class="controls-row">
+      <span><span class="key">&#9664;&#9654;</span>steer</span>
+      <span><span class="key">&#9660;</span>brake</span>
+    </div>
+
+    <div class="tips-row">
+      <div class="tip">
+        <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 3 L7 8 L2 13" stroke="#3dd6c6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 3 L13 8 L8 13" stroke="#3dd6c6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/></svg>
+        <span>tuck behind trucks, let off the brake to <b>boost</b></span>
+      </div>
+      <div class="tip">
+        <svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="4" height="12" rx="1.5" fill="#3dd6c6"/><rect x="10" y="2" width="4" height="12" rx="1.5" fill="#cdbfa8"/></svg>
+        <span>weave close for <b>near-miss</b> points</span>
+      </div>
+    </div>
+
+    <button class="btn" id="startBtn">Start engine</button>
+  </div>
+
+  <div id="goOverlay" class="overlay hidden">
+    <h1 class="title" style="font-size:clamp(28px,6vw,40px)">Wrecked</h1>
+    <div id="goCause">crashed into traffic</div>
+    <p id="goScore">0<small style="font-size:20px">m</small></p>
+    <p id="goBest">best 0m</p>
+    <button class="btn" id="retryBtn">Try again</button>
+  </div>
+</div>
+<div id="credit">Slipstream &middot; an original arcade game</div>
+
+<script>
+(() => {
+"use strict";
+
+/* ---------- canvas setup ---------- */
+const W = 960, H = 540;
+const board = document.getElementById('board');
+const ctx = board.getContext('2d');
+const dpr = Math.min(window.devicePixelRatio || 1, 2);
+board.width = W*dpr; board.height = H*dpr;
+ctx.scale(dpr,dpr);
+
+/* ---------- projection constants (flat pseudo-3D road) ---------- */
+const SEG_LEN = 180;
+const ROAD_W = 1500;
+const CAM_HEIGHT = 166;
+const FOV = 108;
+const CAM_DEPTH = 1/Math.tan((FOV/2)*Math.PI/180);
+const DRAW_DIST = 180;
+const HORIZON_Y = 80;
+const LANE_X = [-0.62, 0, 0.62];
+const CAR_HALF = 0.165;
+
+function cssVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+
+/* ---------- persistent best ---------- */
+let best = 0;
+try{ best = parseInt(localStorage.getItem('slipstream_best')||'0',10)||0; }catch(e){}
+document.getElementById('bestVal').textContent = best;
+
+/* ---------- audio ---------- */
+let actx = null, engineOsc=null, engineGain=null, engineFilter=null;
+function ensureAudio(){
+  if(actx) return actx;
+  try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ return null; }
+  engineOsc = actx.createOscillator(); engineOsc.type='sawtooth';
+  engineFilter = actx.createBiquadFilter(); engineFilter.type='lowpass'; engineFilter.frequency.value=500;
+  engineGain = actx.createGain(); engineGain.gain.value=0.0;
+  engineOsc.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(actx.destination);
+  engineOsc.frequency.value = 60; engineOsc.start();
+  return actx;
+}
+function setEngine(speedFrac, on){
+  if(!actx) return;
+  engineGain.gain.setTargetAtTime(on?0.07:0.0, actx.currentTime, 0.08);
+  engineOsc.frequency.setTargetAtTime(55 + speedFrac*190, actx.currentTime, 0.06);
+  engineFilter.frequency.setTargetAtTime(400+speedFrac*2200, actx.currentTime, 0.06);
+}
+function tone(freq,start,dur,type,peak,slideTo){
+  const ac=ensureAudio(); if(!ac) return;
+  const o=ac.createOscillator(), g=ac.createGain();
+  o.type=type||'sine'; o.frequency.setValueAtTime(freq, ac.currentTime+start);
+  if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, ac.currentTime+start+dur);
+  g.gain.setValueAtTime(0.0001, ac.currentTime+start);
+  g.gain.exponentialRampToValueAtTime(peak||0.16, ac.currentTime+start+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime+start+dur);
+  o.connect(g); g.connect(ac.destination); o.start(ac.currentTime+start); o.stop(ac.currentTime+start+dur+0.05);
+}
+function noiseBurst(start,dur,peak,low){
+  const ac=ensureAudio(); if(!ac) return;
+  const n=Math.max(1,Math.floor(ac.sampleRate*dur));
+  const buf=ac.createBuffer(1,n,ac.sampleRate); const d=buf.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*(1-i/n);
+  const src=ac.createBufferSource(); src.buffer=buf;
+  const filt=ac.createBiquadFilter(); filt.type='lowpass'; filt.frequency.value=low||900;
+  const g=ac.createGain();
+  g.gain.setValueAtTime(0.0001, ac.currentTime+start);
+  g.gain.exponentialRampToValueAtTime(peak||0.3, ac.currentTime+start+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime+start+dur);
+  src.connect(filt); filt.connect(g); g.connect(ac.destination); src.start(ac.currentTime+start);
+}
+function sfxBoost(){ tone(260,0,0.35,'sawtooth',0.18,620); noiseBurst(0,0.3,0.18,2000); }
+function sfxNearMiss(){ tone(900,0,0.12,'triangle',0.14,1300); }
+function sfxCrash(){ noiseBurst(0,0.6,0.35,650); tone(260,0,0.5,'sawtooth',0.16,55); }
+
+/* ---------- track generation ---------- */
+let segments = [];
+function addSegment(curve){
+  const n = segments.length;
+  segments.push({
+    index:n, curve,
+    p1:{world:{z:n*SEG_LEN}, camera:{}, screen:{}},
+    p2:{world:{z:(n+1)*SEG_LEN}, camera:{}, screen:{}},
+    dark: Math.floor(n/4)%2===0,
+    sprite: null
+  });
+  if(Math.random() < 0.09){
+    const side = Math.random()<0.5?-1:1;
+    const kind = Math.random()<0.55?'cactus':(Math.random()<0.6?'bush':'rock');
+    segments[n].sprite = { side, offset: 1.15+Math.random()*1.1, kind };
+  }
+}
+function easeInOut(t){ return (1-Math.cos(t*Math.PI))/2; }
+function addRoad(enter,hold,leave,curve){
+  for(let i=0;i<enter;i++) addSegment(easeInOut(i/enter)*curve);
+  for(let i=0;i<hold;i++) addSegment(curve);
+  for(let i=0;i<leave;i++) addSegment(curve - easeInOut(i/leave)*curve);
+}
+const PIECES = [
+  {w:3, enter:40, hold:50, leave:40, curve:0},
+  {w:2, enter:40, hold:55, leave:40, curve:2.0},
+  {w:2, enter:40, hold:55, leave:40, curve:-2.0},
+  {w:2, enter:30, hold:45, leave:30, curve:4.0},
+  {w:2, enter:30, hold:45, leave:30, curve:-4.0},
+  {w:1, enter:22, hold:18, leave:22, curve:5.6},
+  {w:1, enter:22, hold:18, leave:22, curve:-5.6},
+];
+const PIECE_POOL = PIECES.flatMap(p=>Array(p.w).fill(p));
+function addRandomPiece(difficulty){
+  const p = PIECE_POOL[Math.floor(Math.random()*PIECE_POOL.length)];
+  addRoad(p.enter,p.hold,p.leave, p.curve*(1+difficulty*0.7));
+}
+function ensureTrack(position){
+  while(segments.length===0 || segments.length*SEG_LEN - position < SEG_LEN*DRAW_DIST*1.6){
+    const difficulty = Math.min(1.5, position/9000);
+    addRandomPiece(difficulty);
+  }
+}
+
+/* ---------- state ---------- */
+let position, playerX, speed, maxSpeed, baseMaxSpeed, braking, steerInput;
+let cars, nextCarZ, boost, boosting, boostReleaseTimer;
+let elapsed, running, crashing, shake, flashTimer, popups;
+let distanceM;
+
+function freshState(){
+  segments = [];
+  position = 0; playerX = 0; speed = 0;
+  baseMaxSpeed = 7200; maxSpeed = baseMaxSpeed;
+  braking = false; steerInput = 0;
+  cars = []; nextCarZ = SEG_LEN*95;
+  boost = 0; boosting = false; boostReleaseTimer = 0;
+  elapsed = 0; running = false; crashing = false; shake = 0; flashTimer = 0;
+  popups = [];
+  distanceM = 0;
+  ensureTrack(0);
+}
+
+function segAt(z){
+  const i = Math.max(0, Math.floor(z/SEG_LEN));
+  return segments[Math.min(i, segments.length-1)];
+}
+
+/* ---------- traffic ---------- */
+const CAR_TYPES = [
+  { kind:'truck', w:0.46, speedF:0.46, color:'#7a5230', len:1.5 },
+  { kind:'truck', w:0.46, speedF:0.50, color:'#5a5f66', len:1.5 },
+  { kind:'sedan', w:0.30, speedF:0.72, color:'#2f6f8f', len:1.0 },
+  { kind:'sedan', w:0.30, speedF:0.78, color:'#8a2f3a', len:1.0 },
+  { kind:'sedan', w:0.30, speedF:0.68, color:'#c9c2a8', len:1.0 },
+];
+function spawnCar(){
+  const t = CAR_TYPES[Math.floor(Math.random()*CAR_TYPES.length)];
+  const lane = LANE_X[Math.floor(Math.random()*LANE_X.length)];
+  cars.push({ z: nextCarZ, x: lane, type:t, speed: baseMaxSpeed*t.speedF*(0.9+Math.random()*0.25), wasAhead:true, drafted:false });
+  const densityFactor = Math.max(0.35, 1 - position/16000);
+  nextCarZ += SEG_LEN*(5+Math.random()*7)*densityFactor;
+}
+
+/* ---------- input ---------- */
+window.addEventListener('keydown', (e)=>{
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A') steerInput=-1;
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D') steerInput=1;
+  if(e.key==='ArrowDown'||e.key===' ') { braking=true; e.preventDefault(); }
+  const overlayShown = !startOverlay.classList.contains('hidden') || !goOverlay.classList.contains('hidden');
+  if(overlayShown && (e.key===' '||e.key==='Enter')) startGame();
+},{passive:false});
+window.addEventListener('keyup', (e)=>{
+  if((e.key==='ArrowLeft'||e.key==='a'||e.key==='A') && steerInput<0) steerInput=0;
+  if((e.key==='ArrowRight'||e.key==='d'||e.key==='D') && steerInput>0) steerInput=0;
+  if(e.key==='ArrowDown'||e.key===' ') braking=false;
+});
+function bindHold(el, onDown, onUp){
+  el.addEventListener('pointerdown', e=>{ onDown(); e.preventDefault(); });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>el.addEventListener(ev, onUp));
+}
+bindHold(document.getElementById('steerLeft'), ()=>steerInput=-1, ()=>{ if(steerInput<0) steerInput=0; });
+bindHold(document.getElementById('steerRight'), ()=>steerInput=1, ()=>{ if(steerInput>0) steerInput=0; });
+bindHold(document.getElementById('brakeBtn'), ()=>braking=true, ()=>braking=false);
+
+/* ---------- flow ---------- */
+const startOverlay=document.getElementById('startOverlay');
+const goOverlay=document.getElementById('goOverlay');
+const distVal=document.getElementById('distVal');
+const bestVal=document.getElementById('bestVal');
+const speedVal=document.getElementById('speedVal');
+const boostFill=document.getElementById('boostFill');
+const boostTrack=document.getElementById('boostTrack');
+const flashEl=document.getElementById('flashText');
+
+document.getElementById('startBtn').addEventListener('click', ()=>{ ensureAudio(); startGame(); });
+document.getElementById('retryBtn').addEventListener('click', ()=>{ ensureAudio(); startGame(); });
+
+function startGame(){
+  freshState();
+  running = true;
+  startOverlay.classList.add('hidden');
+  goOverlay.classList.add('hidden');
+  lastT = performance.now()/1000;
+  saveSnapshot();
+}
+function endGame(cause){
+  running=false; crashing=true; shake=14;
+  sfxCrash();
+  setTimeout(()=>{
+    const final = Math.round(distanceM);
+    if(final>best){ best=final; try{ localStorage.setItem('slipstream_best', String(best)); }catch(e){} }
+    document.getElementById('goCause').textContent = cause;
+    document.getElementById('goScore').innerHTML = final + '<small style="font-size:20px">m</small>';
+    document.getElementById('goBest').textContent = 'best ' + best + 'm';
+    bestVal.textContent = best;
+    goOverlay.classList.remove('hidden');
+    saveSnapshot();
+  }, 900);
+}
+
+/* ---------- popups ---------- */
+function addPopup(text, color){
+  popups.push({ text, color, age:0, life:0.9 });
+}
+
+/* ---------- physics tick ---------- */
+let lastT = performance.now()/1000;
+function updatePlayer(dt){
+  const seg = segAt(position);
+  const speedPercent = speed/baseMaxSpeed;
+  const steerAmt = dt*2.6*speedPercent;
+  playerX += steerInput*steerAmt;
+  playerX -= dt*speedPercent*speedPercent*seg.curve*0.052;
+  const offRoad = Math.abs(playerX) > 1;
+  playerX = Math.max(-1.9, Math.min(1.9, playerX));
+
+  const accelRate = braking ? -9000 : 5200;
+  maxSpeed = boosting ? baseMaxSpeed*1.55 : baseMaxSpeed;
+  speed += accelRate*dt;
+  if(!braking) speed = Math.min(speed, maxSpeed);
+  if(offRoad) speed -= 3200*dt;
+  speed = Math.max(0, Math.min(speed, maxSpeed*1.1));
+
+  position += speed*dt;
+  distanceM = position/36;
+
+  if(boosting){
+    boostReleaseTimer -= dt;
+    if(boostReleaseTimer<=0) boosting=false;
+  }
+}
+
+function updateCars(dt){
+  while(nextCarZ - position < SEG_LEN*DRAW_DIST*1.4) spawnCar();
+  for(const c of cars){
+    c.z += c.speed*dt;
+  }
+  cars = cars.filter(c=> c.z - position > -SEG_LEN*6);
+
+  let anyDraft = false;
+  for(const c of cars){
+    const aheadDist = c.z - position;
+    const lateral = Math.abs(c.x - playerX);
+    const collideLon = Math.abs(aheadDist) < SEG_LEN*0.9;
+    const collideLat = lateral < (CAR_HALF + c.type.w*0.5);
+    if(collideLon && collideLat){ endGame('crashed into a ' + c.type.kind); return; }
+
+    const draftZone = aheadDist>0 && aheadDist < SEG_LEN*4.2;
+    if(draftZone && lateral < 0.17 && c.type.kind==='truck'){
+      anyDraft = true;
+      boost = Math.min(1, boost + dt*0.42);
+    }
+
+    const crossedThisFrame = c.wasAhead && c.z <= position;
+    if(crossedThisFrame){
+      if(lateral > (CAR_HALF+c.type.w*0.5) && lateral < 0.5){
+        distanceM += 2;
+        addPopup('+40 NEAR MISS', cssVar('--boost'));
+        sfxNearMiss();
+      }
+    }
+    c.wasAhead = c.z > position;
+  }
+  if(!anyDraft && !boosting) boost = Math.max(0, boost - dt*0.18);
+
+  boostTrack.classList.toggle('ready', boost>=0.999);
+  boostFill.style.width = (boost*100)+'%';
+
+  if(boost>=0.999 && !braking && !boosting){
+    boosting = true; boostReleaseTimer = 1.1; boost = 0;
+    shake = Math.max(shake, 5);
+    flashTimer = 0.9;
+    sfxBoost();
+  }
+}
+
+/* ---------- rendering ---------- */
+function project(p, camX, camY, camZ){
+  p.camera.x = -camX;
+  p.camera.y = -camY;
+  p.camera.z = p.world.z - camZ;
+  const clampedZ = Math.max(1, p.camera.z);
+  p.screen.scale = CAM_DEPTH/clampedZ;
+  p.screen.x = W/2 + p.screen.scale*p.camera.x*W/2;
+  p.screen.y = H/2 - p.screen.scale*p.camera.y*H/2 + HORIZON_Y;
+  p.screen.w = p.screen.scale*ROAD_W*W/2;
+  p.visible = p.camera.z>0;
+}
+
+function drawBackground(curveShift){
+  ctx.fillStyle = (function(){
+    const g = ctx.createLinearGradient(0,0,0,HORIZON_Y);
+    g.addColorStop(0, cssVar('--sky-top'));
+    g.addColorStop(0.75, cssVar('--sky-horizon'));
+    g.addColorStop(1, cssVar('--sky-glow'));
+    return g;
+  })();
+  ctx.fillRect(0,0,W,HORIZON_Y+2);
+
+  ctx.fillStyle = cssVar('--ground-a');
+  ctx.fillRect(0,HORIZON_Y,W,H-HORIZON_Y);
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0,0,W,HORIZON_Y); ctx.clip();
+  ctx.fillStyle = cssVar('--mesa-dark');
+  const mShift = (-curveShift*0.12 - position*0.0006) % 260;
+  for(let i=-1;i<6;i++){
+    const bx = i*260 + mShift;
+    ctx.beginPath();
+    ctx.moveTo(bx, HORIZON_Y);
+    ctx.lineTo(bx+40, HORIZON_Y-70);
+    ctx.lineTo(bx+110, HORIZON_Y-78);
+    ctx.lineTo(bx+170, HORIZON_Y-40);
+    ctx.lineTo(bx+230, HORIZON_Y);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = cssVar('--mesa');
+  const mShift2 = (-curveShift*0.22 - position*0.0012) % 220;
+  for(let i=-1;i<6;i++){
+    const bx = i*220 + mShift2 + 60;
+    ctx.beginPath();
+    ctx.moveTo(bx, HORIZON_Y);
+    ctx.lineTo(bx+30, HORIZON_Y-40);
+    ctx.lineTo(bx+90, HORIZON_Y-46);
+    ctx.lineTo(bx+140, HORIZON_Y);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = cssVar('--ground-b');
+  const bandH = 34, scrollY = (position*0.09)%(bandH*2);
+  for(let y=HORIZON_Y - scrollY; y<H; y+=bandH*2){
+    if(y+bandH < HORIZON_Y) continue;
+    ctx.fillRect(0, Math.max(HORIZON_Y,y), W, bandH);
+  }
+}
+
+function drawSpriteShape(kind, x, y, scale, color){
+  ctx.save(); ctx.translate(x,y);
+  if(kind==='cactus'){
+    ctx.fillStyle = '#5c7a52';
+    ctx.fillRect(-4*scale, -42*scale, 8*scale, 42*scale);
+    ctx.fillRect(-14*scale, -28*scale, 8*scale, 18*scale);
+    ctx.fillRect(6*scale, -34*scale, 8*scale, 20*scale);
+  } else if(kind==='bush'){
+    ctx.fillStyle = '#6b6b3f';
+    ctx.beginPath(); ctx.ellipse(0,-8*scale,16*scale,10*scale,0,0,6.283); ctx.fill();
+  } else {
+    ctx.fillStyle = '#8a7b63';
+    ctx.beginPath(); ctx.ellipse(0,-6*scale,14*scale,8*scale,0,0,6.283); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCarSprite(screenX, screenY, w, color, facingScale, type){
+  const bodyW = w*0.9, bodyH = w*0.55;
+  ctx.save(); ctx.translate(screenX, screenY);
+  ctx.fillStyle = 'rgba(0,0,0,.25)';
+  ctx.beginPath(); ctx.ellipse(0, bodyH*0.42, bodyW*0.55, bodyH*0.18,0,0,6.283); ctx.fill();
+  ctx.fillStyle = color;
+  const h = type==='truck'? bodyH*1.35 : bodyH;
+  roundRect(-bodyW/2, -h, bodyW, h, Math.max(2,w*0.06));
+  ctx.fill();
+  ctx.fillStyle = 'rgba(20,20,26,.65)';
+  roundRect(-bodyW*0.34, -h*0.92, bodyW*0.68, h*0.38, Math.max(1,w*0.03));
+  ctx.fill();
+  ctx.fillStyle = '#ff5b4a';
+  ctx.fillRect(-bodyW*0.46, -h*0.22, bodyW*0.16, h*0.14);
+  ctx.fillRect(bodyW*0.30, -h*0.22, bodyW*0.16, h*0.14);
+  ctx.restore();
+}
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function drawPlayerCar(dt){
+  const baseX = W/2, baseY = H - 46;
+  const lean = steerInput*8 + (Math.sin(elapsed*1)*0)*0;
+  const tilt = crashing ? Math.sin(elapsed*40)*18 : lean*0.6;
+  ctx.save();
+  ctx.translate(baseX + (crashing? Math.sin(elapsed*50)*10:0), baseY);
+  ctx.rotate(tilt*Math.PI/180);
+  ctx.fillStyle = 'rgba(0,0,0,.3)';
+  ctx.beginPath(); ctx.ellipse(0,34,70,16,0,0,6.283); ctx.fill();
+  ctx.fillStyle = cssVar('--accent');
+  roundRect(-58,-40,116,70,12); ctx.fill();
+  ctx.fillStyle = 'rgba(20,16,14,.7)';
+  roundRect(-40,-34,80,26,8); ctx.fill();
+  ctx.fillStyle = '#2a1206';
+  ctx.fillRect(-54,10,16,12);
+  ctx.fillRect(38,10,16,12);
+  ctx.fillStyle = braking? '#ffdede':'#3a0d08';
+  ctx.fillRect(-50,22,20,9);
+  ctx.fillRect(30,22,20,9);
+  if(boosting){
+    ctx.fillStyle = 'rgba(61,214,198,.8)';
+    for(let i=0;i<3;i++){
+      ctx.fillRect(-18+i*18, 36+i*4, 6, 22+i*6);
+    }
+  }
+  ctx.restore();
+}
+
+function drawSpeedLines(speedFrac){
+  if(speedFrac<0.55) return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(251,234,210,'+ (0.05+speedFrac*0.1) +')';
+  ctx.lineWidth = 2;
+  const n = 10;
+  for(let i=0;i<n;i++){
+    const ang = (i/n)*Math.PI*2 + elapsed*0.5;
+    const r1 = 260, r2 = 260+ (speedFrac-0.5)*300 + Math.sin(elapsed*20+i)*10;
+    const cx=W/2, cy=H*0.58;
+    ctx.beginPath();
+    ctx.moveTo(cx+Math.cos(ang)*r1, cy+Math.sin(ang)*r1*0.6);
+    ctx.lineTo(cx+Math.cos(ang)*r2, cy+Math.sin(ang)*r2*0.6);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function render(dt){
+  const baseIndex = Math.max(0, Math.floor(position/SEG_LEN));
+  const basePercent = (position % SEG_LEN)/SEG_LEN;
+  const playerSeg = segments[Math.min(baseIndex, segments.length-1)];
+  let x = 0, dx = -(playerSeg.curve*basePercent);
+
+  let sx=0, sy=0;
+  if(shake>0){ sx=(Math.random()-0.5)*shake; sy=(Math.random()-0.5)*shake; shake=Math.max(0, shake-dt*36); }
+
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.save(); ctx.translate(sx,sy);
+
+  drawBackground(x);
+
+  const camX = playerX*ROAD_W;
+  const visible = [];
+  for(let n=0;n<DRAW_DIST;n++){
+    const segIndex = baseIndex+n;
+    if(segIndex>=segments.length) break;
+    const seg = segments[segIndex];
+    project(seg.p1, camX - x, CAM_HEIGHT, position);
+    project(seg.p2, camX - (x+dx), CAM_HEIGHT, position);
+    x += dx; dx += seg.curve;
+    if(!seg.p1.visible) continue;
+    if(seg.p2.screen.y >= seg.p1.screen.y) continue;
+    visible.push(seg);
+  }
+
+  for(const seg of visible){
+    const p1=seg.p1.screen, p2=seg.p2.screen;
+    const roadColor = seg.dark? cssVar('--road-alt') : cssVar('--road');
+    ctx.fillStyle = roadColor;
+    ctx.beginPath();
+    ctx.moveTo(p1.x-p1.w, p1.y); ctx.lineTo(p1.x+p1.w, p1.y);
+    ctx.lineTo(p2.x+p2.w, p2.y); ctx.lineTo(p2.x-p2.w, p2.y);
+    ctx.closePath(); ctx.fill();
+
+    const rumbleW1 = p1.w*1.14, rumbleW2 = p2.w*1.14;
+    ctx.fillStyle = seg.dark? cssVar('--rumble-b') : cssVar('--rumble-a');
+    ctx.beginPath();
+    ctx.moveTo(p1.x-rumbleW1,p1.y); ctx.lineTo(p1.x-p1.w,p1.y);
+    ctx.lineTo(p2.x-p2.w,p2.y); ctx.lineTo(p2.x-rumbleW2,p2.y);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(p1.x+rumbleW1,p1.y); ctx.lineTo(p1.x+p1.w,p1.y);
+    ctx.lineTo(p2.x+p2.w,p2.y); ctx.lineTo(p2.x+rumbleW2,p2.y);
+    ctx.closePath(); ctx.fill();
+
+    if(!seg.dark){
+      ctx.fillStyle = cssVar('--lane');
+      for(const lx of [-0.333,0.333]){
+        const l1 = p1.x+lx*p1.w*2, l2 = p2.x+lx*p2.w*2;
+        const lw1 = Math.max(1,p1.w*0.02), lw2=Math.max(1,p2.w*0.02);
+        ctx.beginPath();
+        ctx.moveTo(l1-lw1,p1.y); ctx.lineTo(l1+lw1,p1.y);
+        ctx.lineTo(l2+lw2,p2.y); ctx.lineTo(l2-lw2,p2.y);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+  }
+
+  for(let i=visible.length-1;i>=0;i--){
+    const seg = visible[i];
+    const p1 = seg.p1.screen;
+    if(seg.sprite){
+      const sideX = p1.x + seg.sprite.side*seg.sprite.offset*p1.w*2;
+      drawSpriteShape(seg.sprite.kind, sideX, p1.y, p1.scale*1.4);
+    }
+    for(const c of cars){
+      const cs = segAt(c.z);
+      if(cs.index===seg.index){
+        const carScreenX = p1.x + c.x*p1.w*2;
+        drawCarSprite(carScreenX, p1.y, p1.w*1.0, c.type.color, 1, c.type.kind);
+      }
+    }
+  }
+
+  drawSpeedLines(speed/maxSpeed);
+  drawPlayerCar(dt);
+
+  popups = popups.filter(p=>p.age<p.life);
+  ctx.textAlign='center'; ctx.font = '700 20px Rajdhani, sans-serif';
+  for(const p of popups){
+    p.age += dt;
+    const a = 1-p.age/p.life;
+    ctx.globalAlpha = Math.max(0,a);
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.text, W/2, H*0.34 - p.age*40);
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.restore();
+}
+
+/* ---------- main loop ---------- */
+function frame(){
+  const now = performance.now()/1000;
+  let dt = now-lastT; lastT = now; dt = Math.min(dt,0.05);
+
+  if(running){
+    elapsed += dt;
+    ensureTrack(position);
+    updatePlayer(dt);
+    updateCars(dt);
+    distVal.textContent = Math.round(distanceM);
+    speedVal.innerHTML = Math.round((speed/baseMaxSpeed)*280) + '<small>km/h</small>';
+    if(flashTimer>0){
+      flashTimer -= dt;
+      flashEl.style.opacity = Math.min(1, flashTimer*2.5);
+      flashEl.style.transform = 'translate(-50%,-50%) scale('+(0.85+Math.min(1,(0.9-flashTimer)*1.5)*0.15)+')';
+    } else flashEl.style.opacity = 0;
+  } else if(crashing){
+    elapsed += dt;
+  }
+
+  render(dt);
+  requestAnimationFrame(frame);
+}
+freshState();
+requestAnimationFrame(frame);
+
+/* ---------- hot-reload snapshot ---------- */
+function saveSnapshot(){
+  const hot = window.claude && window.claude.hot;
+  if(!hot) return;
+  hot.snapshot(() => ({
+    running, crashing, position, playerX, speed, boost,
+    distanceM, best, elapsed,
+    segCurves: segments.map(s=>s.curve),
+    cars: cars.map(c=>({z:c.z,x:c.x,speed:c.speed,typeIdx:CAR_TYPES.indexOf(c.type),wasAhead:c.wasAhead})),
+    nextCarZ,
+    showStart: !startOverlay.classList.contains('hidden'),
+    showGO: !goOverlay.classList.contains('hidden')
+  }));
+}
+if(window.claude && window.claude.hot){
+  window.claude.hot.ready((data)=>{
+    if(data && data.segCurves && data.segCurves.length){
+      try{
+        segments = [];
+        for(const c of data.segCurves) addSegment(c);
+        position=data.position||0; playerX=data.playerX||0; speed=data.speed||0; boost=data.boost||0;
+        distanceM=data.distanceM||0; best=data.best||best; elapsed=data.elapsed||0;
+        bestVal.textContent = best;
+        cars = (data.cars||[]).map(c=>({ z:c.z, x:c.x, speed:c.speed, type:CAR_TYPES[c.typeIdx]||CAR_TYPES[0], wasAhead:c.wasAhead }));
+        nextCarZ = data.nextCarZ||SEG_LEN*95;
+        running = !!data.running; crashing = !!data.crashing;
+        startOverlay.classList.toggle('hidden', !data.showStart? true:false);
+        goOverlay.classList.toggle('hidden', !data.showGO? true:false);
+      }catch(e){}
+    }
+    setInterval(saveSnapshot, 2000);
+  });
+}
+
+/* keep engine sfx in sync */
+setInterval(()=>{ if(actx) setEngine(Math.min(1,speed/baseMaxSpeed), running); }, 60);
+})();
+</script>
+</body>
+</html>
